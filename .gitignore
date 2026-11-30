@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 虚拟环境与打包产物
+.venv/
+.venv-pack/
+build/
+dist/
+release/
+
+# 识别模型、音视频与运行期数据
+models/
+*.mp4
+*.wav
+*.m4a
+*.log
+*.db
+ui_state.json
+
+# 系统与编辑器
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/

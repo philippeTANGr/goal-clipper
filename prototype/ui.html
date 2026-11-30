@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>进球视频剪辑 · 界面原型</title>
+<style>
+  :root {
+    --bg: #F4F5F6;
+    --surface: #FFFFFF;
+    --surface-muted: #F7F8F9;
+    --text: #16181A;
+    --text-muted: #6B7280;
+    --border: #E3E6E8;
+    --brand: #0E9F6E;
+    --brand-soft: #E7F7F0;
+    --brand-text: #056B49;
+    --warn-soft: #FDF3E3;
+    --warn-text: #92500B;
+    --danger: #C2410C;
+    --radius: 8px;
+    --radius-card: 12px;
+    --mono: "Cascadia Mono", "SF Mono", Consolas, "Courier New", monospace;
+    --sans: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 var(--sans);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .app {
+    width: min(1040px, 100%);
+    height: min(780px, 100%);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 8px 32px rgba(16, 24, 40, 0.06);
+  }
+  header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .tag {
+    font-size: 12px; color: var(--text-muted);
+    border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px;
+  }
+  main { flex: 1; overflow: auto; padding: 16px 20px 0; }
+  .panel[hidden] { display: none; }
+
+  .card {
+    border: 1px solid var(--border); border-radius: var(--radius-card);
+    padding: 14px 16px; margin-bottom: 12px; background: var(--surface);
+  }
+  .card h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
+
+  .field { display: grid; grid-template-columns: 76px 1fr 56px; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .field > label { color: var(--text-muted); font-size: 13px; }
+  .path-input {
+    width: 100%; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--surface-muted); padding: 6px 10px;
+    font-family: var(--mono); font-size: 12.5px; color: var(--text); outline: none;
+  }
+  .path-input:focus { border-color: var(--brand); background: var(--surface); }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface);
+    border-radius: var(--radius); padding: 6px 12px;
+    font: inherit; font-size: 13px; color: var(--text); cursor: pointer;
+  }
+  .btn:hover { background: var(--surface-muted); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 500; }
+  .btn.primary:hover { background: #0B8A5F; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .task-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .task-head strong { font-size: 13px; }
+  .task-head .spacer { flex: 1; }
+
+  .kw-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  .kw-table th {
+    text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12px;
+    padding: 0 8px 4px; white-space: nowrap;
+  }
+  .kw-table th.num-col { text-align: center; width: 84px; }
+  .kw-table td { padding: 3px 8px; }
+  .kw-table td.num-col { text-align: center; }
+  .kw-table input[type="text"], .kw-table input[type="number"] {
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 8px; font: inherit; font-size: 13px;
+    background: var(--surface-muted); color: var(--text); outline: none;
+  }
+  .kw-table input[type="text"] { width: 100%; }
+  .kw-table input[type="number"] {
+    width: 60px; text-align: center; font-family: var(--mono); font-size: 12.5px;
+  }
+  .kw-table input:focus { border-color: var(--brand); background: var(--surface); }
+  .row-del {
+    border: 0; background: transparent; cursor: pointer;
+    color: var(--text-muted); font-size: 15px; line-height: 1;
+    padding: 4px 6px; border-radius: 6px;
+  }
+  .row-del:hover { color: var(--danger); background: var(--surface-muted); }
+  .chip.ghost {
+    display: inline-flex; align-items: center;
+    background: transparent; border: 1px dashed var(--border);
+    color: var(--text-muted); cursor: pointer; padding: 4px 12px;
+    font: inherit; font-size: 13px; border-radius: 999px; margin-top: 8px;
+  }
+  .chip.ghost:hover { border-color: var(--brand); color: var(--brand-text); }
+
+  .actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .panel > .actions {
+    position: sticky; bottom: 0; z-index: 2;
+    padding: 10px 0 14px; background: var(--surface);
+  }
+  .hint { color: var(--text-muted); font-size: 12.5px; }
+  .stage-line { margin-top: 8px; color: var(--text-muted); font-size: 12.5px; }
+
+  .bar { height: 6px; background: var(--surface-muted); border-radius: 999px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s linear; }
+  .progress-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+  .progress-head strong { font-size: 14px; font-weight: 500; }
+  .progress-head span { font-family: var(--mono); font-size: 12.5px; color: var(--text-muted); }
+
+  .run-item { padding: 12px 14px; }
+  .run-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .run-head strong { font-size: 13px; font-weight: 500; }
+  .run-head .dir { color: var(--text-muted); font-size: 12px; font-family: var(--mono); }
+  .run-head .spacer { flex: 1; }
+  .run-stage { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12.5px; color: var(--text-muted); }
+  .run-stage .pct { font-family: var(--mono); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12px;
+    padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tbody tr:hover { background: var(--surface-muted); }
+  tbody tr.dropped { color: var(--text-muted); }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .team.blue { color: #1D4ED8; font-weight: 500; }
+  .team.red { color: #B91C1C; font-weight: 500; }
+  .badge { font-size: 12px; border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+  .badge.plain { background: var(--surface-muted); color: var(--text-muted); }
+  .badge.run { background: var(--brand-soft); color: var(--brand-text); }
+  .badge.keep { background: var(--brand-soft); color: var(--brand-text); }
+  .badge.drop { background: var(--warn-soft); color: var(--warn-text); }
+
+  .result-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .result-head .sum { color: var(--text-muted); font-size: 12.5px; margin-left: 10px; }
+  .result-group { margin-bottom: 14px; }
+  .result-group h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+  .result-group h3 span { color: var(--text-muted); font-weight: 400; font-size: 12px; margin-left: 8px; font-family: var(--mono); }
+  .empty { padding: 28px 0; text-align: center; color: var(--text-muted); font-size: 13px; }
+
+  footer.log {
+    border-top: 1px solid var(--border);
+    background: var(--surface-muted);
+    height: 104px; overflow: auto;
+    padding: 10px 16px;
+    font-family: var(--mono); font-size: 12px; line-height: 1.7;
+    color: var(--text-muted);
+  }
+  footer.log div { white-space: pre; }
+  footer.log .t { color: #9CA3AF; margin-right: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>进球视频剪辑</h1>
+    <span class="tag">界面原型 · 数据为模拟</span>
+  </header>
+
+  <main>
+    <!-- 1. 多任务配置 -->
+    <section class="panel" id="panel-setup">
+      <div id="task-list"></div>
+      <button class="btn" id="add-task" type="button">+ 新建任务</button>
+
+      <div class="actions">
+        <button class="btn primary" id="start-btn" type="button">开始处理</button>
+        <span class="hint" id="setup-hint"></span>
+      </div>
+    </section>
+
+    <!-- 2. 执行中 -->
+    <section class="panel" id="panel-run" hidden>
+      <div class="card">
+        <div class="progress-head">
+          <strong>正在处理</strong>
+          <span id="run-overall">0%</span>
+        </div>
+        <div class="bar"><i id="run-fill"></i></div>
+        <div class="stage-line" id="run-mode-line"></div>
+      </div>
+      <div id="run-list"></div>
+      <div class="actions">
+        <button class="btn" id="cancel-run" type="button">取消全部</button>
+        <span class="hint">排队中的任务会立即跳过，进行中的 ffmpeg / 识别进程会被终止</span>
+      </div>
+    </section>
+
+    <!-- 3. 结果 -->
+    <section class="panel" id="panel-results" hidden>
+      <div class="result-head">
+        <div>
+          <strong>处理完成</strong>
+          <span class="sum" id="result-sum"></span>
+        </div>
+        <button class="btn" id="again-btn" type="button">再处理一批</button>
+      </div>
+      <div id="result-list"></div>
+    </section>
+  </main>
+
+  <footer class="log" id="log"></footer>
+</div>
+
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const panels = ["setup", "run", "results"];
+  const STAGES = [
+    { at: 4, text: "探测媒体信息" },
+    { at: 12, text: "抽取音频" },
+    { at: 30, text: "识别中 · 第 1/2 遍" },
+    { at: 58, text: "识别中 · 第 2/2 遍" },
+    { at: 82, text: "匹配关键词与去重" },
+    { at: 92, text: "裁剪片段" },
+    { at: 98, text: "核验时长与末段音量" }
+  ];
+  let tasks = [
+    {
+      source: "D:\\footage\\20261106\\1106\\input",
+      output: "D:\\footage\\20261106\\1106\\output",
+      rules: [
+        { word: "蓝队进球了", pre: 12, post: 0.3, dedup: 5 },
+        { word: "红队进球了", pre: 12, post: 0.3, dedup: 5 }
+      ]
+    },
+    {
+      source: "C:\\videos 360\\input",
+      output: "C:\\videos 360\\output",
+      rules: [
+        { word: "进球了", pre: 10, post: 0.3, dedup: 10 }
+      ]
+    }
+  ];
+  const running = { active: false, canceled: false, timers: [], states: [], nodes: [] };
+
+  /* ---------- 基础工具 ---------- */
+
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    Object.entries(props || {}).forEach(([key, value]) => {
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    });
+    children.forEach((child) => { if (child) node.appendChild(child); });
+    return node;
+  }
+
+  function show(name) {
+    panels.forEach((panel) => { $("panel-" + panel).hidden = panel !== name; });
+  }
+
+  function stamp() {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()]
+      .map((n) => String(n).padStart(2, "0")).join(":");
+  }
+
+  function log(text) {
+    const line = el("div");
+    line.innerHTML = '<span class="t">' + stamp() + "</span>" + text.replace(/</g, "&lt;");
+    $("log").appendChild(line);
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  function baseName(path) {
+    const parts = path.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "未命名";
+  }
+
+  function fmtTime(seconds) {
+    const m = Math.floor(seconds / 60);
+    const s = seconds - m * 60;
+    return String(m).padStart(2, "0") + ":" + s.toFixed(1).padStart(4, "0");
+  }
+
+  function teamOf(word) {
+    if (word.includes("蓝队")) return { label: "蓝队", cls: "blue" };
+    if (word.includes("红队")) return { label: "红队", cls: "red" };
+    return { label: "—", cls: "" };
+  }
+
+  /* ---------- 任务配置 ---------- */
+
+  function renderTasks() {
+    const host = $("task-list");
+    host.innerHTML = "";
+    tasks.forEach((task, index) => host.appendChild(taskCard(task, index)));
+    updateSetupState();
+  }
+
+  function taskCard(task, index) {
+    const card = el("div", { class: "card" });
+
+    const head = el("div", { class: "task-head" },
+      el("strong", { text: "任务 " + (index + 1) }),
+      el("span", { class: "tag", text: task.rules.length + " 个关键词" }),
+      el("span", { class: "spacer" }),
+      el("button", {
+        class: "row-del", type: "button", title: "删除该任务",
+        onclick: () => {
+          tasks.splice(index, 1);
+          log("删除任务 " + (index + 1));
+          renderTasks();
+        }
+      }, document.createTextNode("×"))
+    );
+    card.appendChild(head);
+
+    card.appendChild(pathRow("源目录", task.source, (value) => {
+      task.source = value; updateSetupState();
+    }));
+    card.appendChild(pathRow("输出目录", task.output, (value) => {
+      task.output = value; updateSetupState();
+    }));
+
+    const table = el("table", { class: "kw-table" });
+    const thead = el("thead");
+    const headRow = el("tr",
+      el("th", { text: "关键词" }),
+      el("th", { class: "num-col", text: "前置(秒)" }),
+      el("th", { class: "num-col", text: "收尾(秒)" }),
+      el("th", { class: "num-col", text: "去重(秒)" }),
+      el("th", { style: "width:36px" })
+    );
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = el("tbody");
+    task.rules.forEach((rule, ruleIndex) => {
+      const tr = el("tr");
+      tr.appendChild(cell(ruleInput(rule, "word", "text", "")));
+      tr.appendChild(cell(ruleInput(rule, "pre", "number", "0.5")));
+      tr.appendChild(cell(ruleInput(rule, "post", "number", "0.1")));
+      tr.appendChild(cell(ruleInput(rule, "dedup", "number", "0.5")));
+
+      const delTd = el("td");
+      delTd.appendChild(el("button", {
+        class: "row-del", type: "button", title: "删除该关键词",
+        onclick: () => {
+          const [removed] = task.rules.splice(ruleIndex, 1);
+          log("任务 " + (index + 1) + " 删除关键词：" + (removed.word || "(未填写)"));
+          renderTasks();
+        }
+      }, document.createTextNode("×")));
+      tr.appendChild(delTd);
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    card.appendChild(table);
+
+    card.appendChild(el("button", {
+      class: "chip ghost", type: "button",
+      onclick: () => {
+        task.rules.push({ word: "", pre: 12, post: 0.3, dedup: 5 });
+        renderTasks();
+        const inputs = document.querySelectorAll('#task-list .task-focus');
+        if (inputs.length) inputs[inputs.length - 1].focus();
+      }
+    }, document.createTextNode("+ 添加关键词")));
+
+    return card;
+  }
+
+  function pathRow(label, value, onChange) {
+    const wrap = el("div", { class: "field" });
+    wrap.appendChild(el("label", { text: label }));
+    const input = el("input", {
+      class: "path-input path-focus", type: "text", value: value,
+      oninput: (event) => onChange(event.target.value)
+    });
+    wrap.appendChild(input);
+    wrap.appendChild(el("button", {
+      class: "btn", type: "button",
+      onclick: () => log("原型未接入文件选择器，当前目录：" + input.value)
+    }, document.createTextNode("浏览")));
+    return wrap;
+  }
+
+  function cell(child) {
+    const td = el("td");
+    if (child.type === "number") td.className = "num-col";
+    td.appendChild(child);
+    return td;
+  }
+
+  function ruleInput(rule, field, type, step) {
+    const input = el("input", {
+      type: type,
+      value: rule[field],
+      class: "task-focus",
+      oninput: (event) => {
+        if (type === "number") {
+          const parsed = Number(event.target.value);
+          rule[field] = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+        } else {
+          rule[field] = event.target.value;
+        }
+        updateSetupState();
+      }
+    });
+    if (type === "number") {
+      input.setAttribute("min", "0");
+      input.setAttribute("step", step);
+    } else {
+      input.setAttribute("maxlength", "12");
+      input.setAttribute("placeholder", "如：好球");
+    }
+    return input;
+  }
+
+  function updateSetupState() {
+    const problems = [];
+    if (!tasks.length) problems.push("至少需要新建一个任务");
+    tasks.forEach((task, index) => {
+      if (!task.source.trim()) problems.push("任务 " + (index + 1) + " 缺少源目录");
+      if (!task.output.trim()) problems.push("任务 " + (index + 1) + " 缺少输出目录");
+      if (!task.rules.length) problems.push("任务 " + (index + 1) + " 没有关键词");
+      task.rules.forEach((rule) => {
+        if (!rule.word.trim()) problems.push("任务 " + (index + 1) + " 有关键词未填写");
+      });
+    });
+    $("start-btn").disabled = problems.length > 0;
+    $("setup-hint").textContent = problems[0] || ("共 " + tasks.length + " 个任务，将依次执行");
+  }
+
+  /* ---------- 执行 ---------- */
+
+  function startRun() {
+    running.active = true;
+    running.canceled = false;
+    running.timers = [];
+    running.states = tasks.map(() => ({ value: 0, stage: "等待中", status: "排队中", done: false }));
+    running.nodes = [];
+    buildRunList();
+    $("run-mode-line").textContent = "依次执行 · 共 " + tasks.length + " 个任务";
+    $("run-fill").style.width = "0%";
+    $("run-overall").textContent = "0%";
+    $("cancel-run").disabled = false;
+    show("run");
+    log("开始处理 " + tasks.length + " 个任务（依次执行）");
+
+    startTask(0);
+  }
+
+  function buildRunList() {
+    const host = $("run-list");
+    host.innerHTML = "";
+    running.nodes = [];
+    tasks.forEach((task, index) => {
+      const bar = el("i");
+      const stage = el("span", { text: "等待中" });
+      const pct = el("span", { class: "pct", text: "0%" });
+      const badge = el("span", { class: "badge plain", text: index > 0 ? "排队中" : "准备中" });
+
+      const item = el("div", { class: "card run-item" },
+        el("div", { class: "run-head" },
+          el("strong", { text: baseName(task.source) || "任务 " + (index + 1) }),
+          el("span", { class: "dir", text: "→ " + baseName(task.output) }),
+          el("span", { class: "spacer" }),
+          badge
+        ),
+        el("div", { class: "bar" }, bar),
+        el("div", { class: "run-stage" }, stage, pct)
+      );
+      host.appendChild(item);
+      running.nodes.push({ bar: bar, stage: stage, pct: pct, badge: badge, item: item });
+    });
+  }
+
+  function startTask(index) {
+    const task = tasks[index];
+    const state = running.states[index];
+    const node = running.nodes[index];
+    if (!state || !node) return;
+
+    state.status = "识别中";
+    node.badge.className = "badge run";
+    node.badge.textContent = "识别中";
+    node.stage.textContent = "探测媒体信息";
+    let value = 0;
+
+    const timer = setInterval(() => {
+      if (!running.active) return;
+      value = Math.min(100, value + 1.5 + Math.random() * 3.5);
+      state.value = value;
+
+      const stageInfo = [...STAGES].reverse().find((s) => value >= s.at) || STAGES[0];
+      node.stage.textContent = stageInfo.text;
+      node.bar.style.width = value + "%";
+      node.pct.textContent = Math.round(value) + "%";
+
+      if (value >= 92 && state.status !== "裁剪中") {
+        state.status = "裁剪中";
+        node.badge.textContent = "裁剪中";
+      }
+      updateOverall();
+
+      if (value >= 100) {
+        clearInterval(timer);
+        state.value = 100;
+        state.status = "完成";
+        state.done = true;
+        node.badge.className = "badge keep";
+        node.badge.textContent = "完成";
+        node.stage.textContent = "核验通过";
+        node.pct.textContent = "100%";
+        log("任务 " + (index + 1) + " 完成：" + baseName(task.source));
+        updateOverall();
+
+        if (!running.canceled) {
+          if (index + 1 < tasks.length) startTask(index + 1);
+          else finishRun();
+        }
+      }
+    }, 110);
+    running.timers.push(timer);
+  }
+
+  function updateOverall() {
+    if (!running.states.length) return;
+    const total = running.states.reduce((sum, s) => sum + (s.done ? 100 : s.value), 0);
+    const pct = Math.round(total / running.states.length);
+    $("run-fill").style.width = pct + "%";
+    $("run-overall").textContent = pct + "%";
+  }
+
+  function finishRun() {
+    if (!running.active) return;
+    running.active = false;
+    log("全部任务处理完成");
+    setTimeout(showResults, 420);
+  }
+
+  function cancelRun() {
+    running.canceled = true;
+    running.active = false;
+    running.timers.forEach(clearInterval);
+    running.timers = [];
+    running.states.forEach((state, index) => {
+      if (!state.done) {
+        state.status = "已取消";
+        const node = running.nodes[index];
+        if (node) {
+          node.badge.className = "badge drop";
+          node.badge.textContent = "已取消";
+          node.stage.textContent = "已停止";
+        }
+      }
+    });
+    $("cancel-run").disabled = true;
+    log("已取消全部任务");
+    setTimeout(showResults, 380);
+  }
+
+  /* ---------- 结果 ---------- */
+
+  function makeHits(task, index) {
+    const hits = [];
+    let cursor = 150 + index * 260;
+    task.rules.forEach((rule, ruleIndex) => {
+      const start = cursor + ruleIndex * 40;
+      hits.push({ start: start, end: start + 1.3, rule: rule, keep: true });
+    });
+    const first = task.rules[0];
+    if (first) {
+      const dupStart = hits[0].start + Math.max(1.2, Math.min(first.dedup * 0.45, 4.5));
+      hits.push({
+        start: dupStart, end: dupStart + 0.9, rule: first, keep: false,
+        reason: "去重（距上一次 " + (dupStart - hits[0].start).toFixed(1) + "s < " + first.dedup + "s）"
+      });
+    }
+    return hits.sort((a, b) => a.start - b.start);
+  }
+
+  function showResults() {
+    const host = $("result-list");
+    host.innerHTML = "";
+
+    let totalHits = 0;
+    let totalClips = 0;
+    tasks.forEach((task, index) => {
+      const state = running.states[index];
+      if (state && state.status === "已取消") return;
+
+      const hits = makeHits(task, index);
+      const kept = hits.filter((hit) => hit.keep);
+      totalHits += hits.length;
+      totalClips += kept.length;
+
+      const card = el("div", { class: "card result-group" });
+      card.appendChild(el("h3", {},
+        document.createTextNode("任务 " + (index + 1) + " · " + baseName(task.source)),
+        el("span", { text: baseName(task.output) + " · 命中 " + hits.length + " 处，导出 " + kept.length + " 段" })
+      ));
+
+      const table = el("table");
+      table.appendChild(el("thead", {}, el("tr",
+        el("th", { text: "喊话时间" }),
+        el("th", { text: "队伍" }),
+        el("th", { text: "裁剪区间" }),
+        el("th", { text: "时长" }),
+        el("th", { text: "状态" }),
+        el("th", { text: "成片" })
+      )));
+
+      const tbody = el("tbody");
+      let clipIndex = 0;
+      hits.forEach((hit) => {
+        const team = teamOf(hit.rule.word);
+        const cutStart = Math.max(0, hit.start - hit.rule.pre);
+        const cutEnd = hit.end + hit.rule.post;
+        const duration = cutEnd - cutStart;
+        const tr = el("tr");
+
+        if (hit.keep) {
+          clipIndex += 1;
+          const name = clipName(task, team, hit, clipIndex);
+          tr.appendChild(el("td", { class: "mono", text: fmtTime(hit.start) }));
+          tr.appendChild(el("td", { class: "team " + team.cls, text: team.label }));
+          tr.appendChild(el("td", { class: "mono", text: fmtTime(cutStart) + " ~ " + fmtTime(cutEnd) }));
+          tr.appendChild(el("td", { class: "mono", text: duration.toFixed(2) + "s" }));
+          tr.appendChild(el("td", {}, el("span", { class: "badge keep", text: "已导出" })));
+          tr.appendChild(el("td", { class: "mono", text: name }));
+        } else {
+          tr.className = "dropped";
+          tr.appendChild(el("td", { class: "mono", text: fmtTime(hit.start) }));
+          tr.appendChild(el("td", { class: "team " + team.cls, text: team.label }));
+          tr.appendChild(el("td", { class: "mono", text: "—" }));
+          tr.appendChild(el("td", { class: "mono", text: "—" }));
+          tr.appendChild(el("td", {}, el("span", { class: "badge drop", text: hit.reason })));
+          tr.appendChild(el("td", { class: "mono", text: "—" }));
+        }
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      card.appendChild(table);
+      host.appendChild(card);
+    });
+
+    if (!host.children.length) {
+      host.appendChild(el("div", { class: "empty", text: "没有产出任何片段" }));
+    }
+    $("result-sum").textContent = "命中 " + totalHits + " 处 · 导出 " + totalClips + " 段";
+    show("results");
+  }
+
+  function clipName(task, team, hit, index) {
+    const label = team.label === "—" ? "hit" : team.label;
+    const total = Math.floor(hit.start);
+    const mm = String(Math.floor(total / 60)).padStart(2, "0");
+    const ss = String(total % 60).padStart(2, "0");
+    return baseName(task.source) + "_" + label + "_" + String(index).padStart(2, "0") +
+      "_" + mm + "m" + ss + "s.mp4";
+  }
+
+  /* ---------- 事件绑定 ---------- */
+
+  $("add-task").addEventListener("click", () => {
+    tasks.push({ source: "", output: "", rules: [{ word: "", pre: 12, post: 0.3, dedup: 5 }] });
+    renderTasks();
+    const inputs = document.querySelectorAll("#task-list .path-input");
+    if (inputs.length) inputs[inputs.length - 2].focus();
+    log("新建任务 " + tasks.length);
+  });
+
+  $("start-btn").addEventListener("click", startRun);
+  $("cancel-run").addEventListener("click", cancelRun);
+  $("again-btn").addEventListener("click", () => {
+    running.states = [];
+    show("setup");
+    updateSetupState();
+  });
+
+  /* ---------- 初始化 ---------- */
+
+  renderTasks();
+  log("就绪 · 任务将依次执行，原型数据为模拟");
+})();
+</script>
+</body>
+</html>
