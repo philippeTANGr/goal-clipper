@@ -74,6 +74,27 @@ def test_find_hits_uses_each_rule_timing():
     assert hits["红队进球了"].post == 0.2
 
 
+def test_find_hits_tolerates_homophones_by_pinyin():
+    """「岚队进求了」与「蓝队进球了」字符不同但音节一致，应命中一次。"""
+    segments = [_seg(300.0, 302.4, "岚队，进求了", [
+        {"w": "岚队", "s": 300.0, "e": 300.8},
+        {"w": "，", "s": 300.8, "e": 300.9},
+        {"w": "进求了", "s": 300.9, "e": 302.4},
+    ])]
+    rules = RuleSet(rules=[Rule("蓝队进球了")])
+    hits = find_hits(segments, rules)
+    assert len(hits) == 1
+    assert hits[0].phrase == "蓝队进球了"
+    assert hits[0].start == 300.0
+    assert hits[0].end == 302.4
+
+
+def test_pinyin_match_does_not_duplicate_exact_hit():
+    rules = RuleSet(rules=[Rule("蓝队进球了")])
+    hits = find_hits(SEGMENTS, rules)
+    assert len(hits) == 1
+
+
 def test_dedup_keeps_first_in_window():
     hits = [Hit(team="蓝队", phrase="蓝队进球了", start=748.12, end=748.48),
             Hit(team="蓝队", phrase="蓝队进球了", start=750.32, end=751.14)]

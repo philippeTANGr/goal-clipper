@@ -10,6 +10,7 @@
 - **逐关键词参数**：每个关键词独立配置前置秒数、收尾秒数、去重窗口
 - **多任务排队**：不同源目录 / 输出目录 / 关键词组合，按顺序依次执行
 - **同音归一**：内置 `篮队 → 蓝队`、`洪队 → 红队` 等映射，减少识别错字导致的漏剪
+- **拼音容错**：字符精确匹配失败时，按无声调拼音音节序列再匹配一次，`岚队进求了` 也能命中 `蓝队进球了`
 - **文件名过滤**：文件名含 `blue` 只剪蓝队、含 `red` 只剪红队，适合双机位素材
 - **画面时间码**：可选 OCR 识别画面中的时间标记，成片名使用真实时间；未安装 OCR 时自动跳过
 - **片段核验**：导出后检测尾部音频响度，过滤掉几乎无声的无效片段
@@ -137,6 +138,7 @@ python packaging\make_icon.py
 python -m PyInstaller --noconfirm --clean --windowed --name GoalClipper `
   --icon assets\app.ico --add-data "assets/app.ico;assets" `
   --collect-data faster_whisper --collect-data rapidocr_onnxruntime `
+  --collect-submodules pypinyin `
   --collect-binaries ctranslate2 --collect-data ctranslate2 `
   --hidden-import onnxruntime --hidden-import cv2 `
   --exclude-module matplotlib --exclude-module pandas `
