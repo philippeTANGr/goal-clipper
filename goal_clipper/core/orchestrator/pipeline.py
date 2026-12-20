@@ -42,7 +42,8 @@ _MATCH_END = 0.85
 
 
 def iter_videos(folder: Path) -> list[Path]:
-    return sorted(p for p in Path(folder).iterdir()
+    """递归收集源目录（含子文件夹）下的视频，按路径排序保证顺序稳定。"""
+    return sorted(p for p in Path(folder).rglob("*")
                   if p.is_file() and p.suffix.lower() in VIDEO_EXTS)
 
 
