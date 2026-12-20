@@ -108,11 +108,15 @@ class App(tk.Tk):
             side="right", padx=6)
         ttk.Button(footer, text="导出清单", command=self._export_csv).pack(
             side="right", padx=(0, 10))
-        ttk.Button(footer, text="视频拼接", command=self._open_concat).pack(
-            side="right", padx=(0, 6))
 
-        panes = ttk.Panedwindow(self, orient="vertical")
-        panes.pack(fill="both", expand=True, padx=12, pady=(0, 6))
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill="both", expand=True, padx=12, pady=(0, 6))
+
+        clip_tab = ttk.Frame(self.notebook)
+        self.notebook.add(clip_tab, text="  视频剪辑  ")
+
+        panes = ttk.Panedwindow(clip_tab, orient="vertical")
+        panes.pack(fill="both", expand=True)
 
         task_pane = ttk.Frame(panes)
         self.canvas = tk.Canvas(task_pane, highlightthickness=0, borderwidth=0, height=360)
@@ -150,6 +154,9 @@ class App(tk.Tk):
 
         self.logw = tk.Text(panes, height=6, state="disabled", wrap="none")
         panes.add(self.logw, weight=2)
+
+        self.concat = ConcatPanel(self.notebook, self)
+        self.notebook.add(self.concat, text="  视频拼接  ")
 
     # ---------------- 任务卡片 ----------------
 
@@ -544,6 +551,7 @@ class App(tk.Tk):
         self._save_state()
         if self.player is not None and self.player.poll() is None:
             self.player.terminate()
+        self.concat.shutdown()
         self.destroy()
 
     def _export_csv(self) -> None:
@@ -576,15 +584,6 @@ class App(tk.Tk):
         self.logw.see("end")
         self.logw.configure(state="disabled")
 
-    def _open_concat(self) -> None:
-        """独立的视频拼接窗口，与任务卡片配置无关。"""
-        win = getattr(self, "_concat_win", None)
-        if win is not None and win.winfo_exists():
-            win.lift()
-            win.focus_set()
-            return
-        self._concat_win = ConcatDialog(self)
-
     def _on_wheel(self, event: tk.Event) -> None:
         if self.task_host.winfo_reqheight() > self.canvas.winfo_height():
             self.canvas.yview_scroll(int(-event.delta / 120), "units")
@@ -595,28 +594,20 @@ VIDEO_FILETYPES = [("视频", "*.mp4 *.mov *.mkv *.avi *.m4v *.ts *.mpg *.mpeg *
 MODE_MAP = {"自动（参数一致时无损）": "auto", "无损复制": "copy", "重编码": "encode"}
 
 
-class ConcatDialog(tk.Toplevel):
-    """独立的视频拼接窗口：选文件、调顺序、指定输出，参数一致时无损复制。"""
+class ConcatPanel(ttk.Frame):
+    """主界面内的视频拼接页：选文件、调顺序、指定输出，参数一致时无损复制。"""
 
-    def __init__(self, master: "App") -> None:
-        super().__init__(master)
-        self.title("视频拼接")
-        self.geometry("780x640")
-        self.minsize(660, 540)
-        self.transient(master)
-        self.app = master
+    def __init__(self, master: tk.Misc, app: "App") -> None:
+        super().__init__(master, padding=12)
+        self.app = app
         self.paths: list[str] = []
         self.worker: threading.Thread | None = None
         self.control: Control | None = None
         self.events: queue.Queue = queue.Queue()
         self._build()
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
-
-    # ---------------- 界面 ----------------
 
     def _build(self) -> None:
-        body = ttk.Frame(self, padding=12)
-        body.pack(fill="both", expand=True)
+        body = self
 
         ttk.Label(body, text="按列表顺序拼接，可用「上移 / 下移」调整先后").pack(anchor="w")
 
@@ -673,7 +664,8 @@ class ConcatDialog(tk.Toplevel):
         self.cancel_btn = ttk.Button(footer, text="取消", command=self._cancel)
         self.cancel_btn.pack(side="left", padx=6)
         self.cancel_btn.state(["disabled"])
-        ttk.Button(footer, text="关闭", command=self._on_close).pack(side="right")
+        ttk.Label(footer, text="拼接页与剪辑任务互不影响，可随时切回「视频剪辑」",
+                  foreground="#6B7280").pack(side="right")
 
     # ---------------- 文件列表 ----------------
 
@@ -754,6 +746,9 @@ class ConcatDialog(tk.Toplevel):
 
     def _start(self) -> None:
         if self.worker and self.worker.is_alive():
+            return
+        if self.app.worker and self.app.worker.is_alive():
+            self._set_status("剪辑任务正在执行，请先等待或取消")
             return
         if len(self.paths) < 2:
             self._set_status("至少需要 2 个视频")
@@ -857,14 +852,10 @@ class ConcatDialog(tk.Toplevel):
         self.logw.see("end")
         self.logw.configure(state="disabled")
 
-    def _on_close(self) -> None:
-        if self.worker and self.worker.is_alive():
-            if not messagebox.askyesno("正在拼接", "任务还在进行，取消并关闭窗口？",
-                                       parent=self):
-                return
-            if self.control is not None:
-                self.control.cancel()
-        self.destroy()
+    def shutdown(self) -> None:
+        """主窗口关闭时终止仍在运行的 ffmpeg。"""
+        if self.control is not None and self.worker and self.worker.is_alive():
+            self.control.cancel()
 
 
 def main() -> None:
