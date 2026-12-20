@@ -17,6 +17,7 @@
 - **即时取消**：识别在独立子进程中运行，点取消直接结束进程，不用等当前句子解码完
 - **缓存复用**：同一视频再次运行复用音频与转写结果，换关键词无需重新识别
 - **成片命名**：`关键词_实际时间.mp4`，如 `蓝队进球了_2026-11-27_20-10-46.mp4`；无时间码时回退 `蓝队进球了_06m57s.mp4`
+- **视频拼接**：独立功能，把多个视频按顺序合成一个；参数一致时直接复制流（无损、秒级完成），不一致时自动统一分辨率、帧率与音频后重编码
 
 ## 工作原理
 
@@ -81,6 +82,7 @@ python -m venv .venv
 3. 「开始处理」，底部显示总进度，可随时「取消」
 4. 结果表格显示喊话时间、实际时间、队伍、裁剪区间、时长、状态；双击「已导出」行预览片段
 5. 「导出清单」生成 UTF-8 CSV，Excel 可直接打开
+6. 「视频拼接」打开独立窗口：添加视频或整个文件夹（含子文件夹），用上移/下移调整顺序，指定输出文件后开始；拼接中可随时取消，不会留下半成品
 
 参数默认值：前置 10 秒、收尾 0.5 秒、去重 5 秒。
 
@@ -98,6 +100,12 @@ goal-clipper run --input "D:\footage\input" --output "D:\footage\output" `
 
 # 多任务，逐关键词参数，并导出命中清单
 goal-clipper run --tasks tasks.json --csv hits.csv
+
+# 视频拼接：按参数顺序合成一个，参数一致时自动无损复制
+goal-clipper concat --inputs "D:\a.mp4" "D:\b.mp4" "D:\c.mp4" --output "D:\merged.mp4"
+
+# 强制重编码拼接（不同分辨率/帧率，或想统一编码参数）
+goal-clipper concat --inputs "D:\a.mp4" "D:\b.mp4" --output "D:\merged.mp4" --mode encode
 ```
 
 `tasks.json`：
@@ -162,7 +170,7 @@ ISCC.exe packaging\GoalClipper.iss
 goal_clipper/
   app/            图形界面
   core/asr/       转写引擎、子进程 worker、同音归一
-  core/media/     音频抽取、探测、裁剪、响度核验
+  core/media/     音频抽取、探测、裁剪、响度核验、视频拼接
   core/orchestrator/  流水线、调度、缓存、取消控制
   core/rules/     关键词匹配、去重、队伍过滤
   store/          SQLite 数据模型

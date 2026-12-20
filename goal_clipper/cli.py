@@ -13,9 +13,11 @@ import sys
 from pathlib import Path
 
 from .config import RuleSet, Settings, Task
+from .core.media.concat import concat_videos
 from .core.orchestrator.cache import default_cache_dir
 from .core.orchestrator.scheduler import TaskResult, run_tasks
 from .core.timecode import shift_time
+from .errors import OperationCanceled
 from .log import setup
 from .plan import load_tasks_file
 from .store.models import VideoResult
@@ -34,6 +36,18 @@ def build_parser() -> argparse.ArgumentParser:
         _add_common(p)
         if name == "run":
             p.add_argument("--output", type=Path, help="成片输出目录（单任务模式）")
+
+    cat = sub.add_parser("concat", help="按顺序把多个视频拼接成一个")
+    cat.add_argument("--inputs", nargs="+", type=Path, required=True,
+                     help="按拼接顺序排列的视频文件")
+    cat.add_argument("--output", type=Path, required=True, help="拼接后的视频文件")
+    cat.add_argument("--mode", choices=("auto", "copy", "encode"), default="auto",
+                     help="auto：参数一致时无损复制，否则重编码")
+    cat.add_argument("--ffmpeg", default="", help="ffmpeg 可执行文件")
+    cat.add_argument("--ffprobe", default="", help="ffprobe 可执行文件")
+    cat.add_argument("--crf", type=int, default=18, help="重编码时 x264 质量")
+    cat.add_argument("--preset", default="fast", help="重编码时 x264 preset")
+    cat.add_argument("--quiet", action="store_true", help="减少日志输出")
     return parser
 
 
@@ -68,6 +82,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     args = build_parser().parse_args(argv)
 
+    if args.command == "concat":
+        return _run_concat(args)
+
     tasks = load_tasks(args)
     settings = Settings(
         input_dir=tasks[0].source,
@@ -98,6 +115,39 @@ def main(argv: list[str] | None = None) -> int:
     if args.csv:
         export_csv(results, args.csv)
     return 0 if all(not item.error for item in results) else 1
+
+
+def _run_concat(args: argparse.Namespace) -> int:
+    """独立拼接：不做识别，只按给定顺序合成为一个文件。"""
+    setup(40 if args.quiet else 20)
+    settings = Settings(input_dir=Path("."), output_dir=Path("."), work_dir=Path("."))
+    settings.ffmpeg = args.ffmpeg
+    settings.ffprobe = args.ffprobe
+    try:
+        settings.resolve_tools()
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    step = {"bucket": -1}
+
+    def progress(value: float) -> None:
+        bucket = int(value * 10)
+        if bucket != step["bucket"]:
+            step["bucket"] = bucket
+            print(f"  进度 {int(value * 100)}%", flush=True)
+
+    try:
+        out = concat_videos(args.inputs, args.output, settings.ffmpeg, settings.ffprobe,
+                            mode=args.mode, crf=args.crf, preset=args.preset,
+                            on_progress=progress)
+    except OperationCanceled:
+        print("已取消")
+        return 130
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"拼接失败：{exc}")
+        return 1
+    print(f"已拼接：{out}")
+    return 0
 
 
 def load_tasks(args: argparse.Namespace) -> list[Task]:

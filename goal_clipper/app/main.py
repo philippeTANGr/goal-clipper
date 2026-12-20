@@ -17,15 +17,18 @@ import sys
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from goal_clipper import log as applog
 from goal_clipper.cli import csv_rows, fmt_time
 from goal_clipper.config import Rule, RuleSet, Settings, Task
+from goal_clipper.core.media.concat import concat_videos
 from goal_clipper.core.orchestrator.cache import default_cache_dir
 from goal_clipper.core.orchestrator.control import Control
+from goal_clipper.core.orchestrator.pipeline import iter_videos
 from goal_clipper.core.orchestrator.scheduler import TaskResult, run_tasks
 from goal_clipper.core.timecode import shift_time
+from goal_clipper.errors import OperationCanceled
 from goal_clipper.plan import (load_tasks_file, parse_tasks, save_tasks_file,
                                tasks_to_dict)
 from goal_clipper.store.db import Database
@@ -105,6 +108,8 @@ class App(tk.Tk):
             side="right", padx=6)
         ttk.Button(footer, text="导出清单", command=self._export_csv).pack(
             side="right", padx=(0, 10))
+        ttk.Button(footer, text="视频拼接", command=self._open_concat).pack(
+            side="right", padx=(0, 6))
 
         panes = ttk.Panedwindow(self, orient="vertical")
         panes.pack(fill="both", expand=True, padx=12, pady=(0, 6))
@@ -571,9 +576,295 @@ class App(tk.Tk):
         self.logw.see("end")
         self.logw.configure(state="disabled")
 
+    def _open_concat(self) -> None:
+        """独立的视频拼接窗口，与任务卡片配置无关。"""
+        win = getattr(self, "_concat_win", None)
+        if win is not None and win.winfo_exists():
+            win.lift()
+            win.focus_set()
+            return
+        self._concat_win = ConcatDialog(self)
+
     def _on_wheel(self, event: tk.Event) -> None:
         if self.task_host.winfo_reqheight() > self.canvas.winfo_height():
             self.canvas.yview_scroll(int(-event.delta / 120), "units")
+
+
+VIDEO_FILETYPES = [("视频", "*.mp4 *.mov *.mkv *.avi *.m4v *.ts *.mpg *.mpeg *.wmv"),
+                   ("全部文件", "*.*")]
+MODE_MAP = {"自动（参数一致时无损）": "auto", "无损复制": "copy", "重编码": "encode"}
+
+
+class ConcatDialog(tk.Toplevel):
+    """独立的视频拼接窗口：选文件、调顺序、指定输出，参数一致时无损复制。"""
+
+    def __init__(self, master: "App") -> None:
+        super().__init__(master)
+        self.title("视频拼接")
+        self.geometry("780x640")
+        self.minsize(660, 540)
+        self.transient(master)
+        self.app = master
+        self.paths: list[str] = []
+        self.worker: threading.Thread | None = None
+        self.control: Control | None = None
+        self.events: queue.Queue = queue.Queue()
+        self._build()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    # ---------------- 界面 ----------------
+
+    def _build(self) -> None:
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(body, text="按列表顺序拼接，可用「上移 / 下移」调整先后").pack(anchor="w")
+
+        list_row = ttk.Frame(body)
+        list_row.pack(fill="both", expand=True, pady=(6, 0))
+        self.listbox = tk.Listbox(list_row, height=9, activestyle="none",
+                                  selectmode="extended")
+        scroll = ttk.Scrollbar(list_row, orient="vertical", command=self.listbox.yview)
+        self.listbox.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.listbox.pack(side="left", fill="both", expand=True)
+
+        tools = ttk.Frame(body)
+        tools.pack(fill="x", pady=(6, 0))
+        ttk.Button(tools, text="添加视频", command=self._add_files).pack(side="left")
+        ttk.Button(tools, text="添加文件夹", command=self._add_folder).pack(
+            side="left", padx=6)
+        ttk.Button(tools, text="上移", command=lambda: self._move(-1)).pack(side="left")
+        ttk.Button(tools, text="下移", command=lambda: self._move(1)).pack(
+            side="left", padx=6)
+        ttk.Button(tools, text="移除", command=self._remove).pack(side="left")
+        ttk.Button(tools, text="清空", command=self._clear).pack(side="left", padx=6)
+
+        out_row = ttk.Frame(body)
+        out_row.pack(fill="x", pady=(10, 0))
+        ttk.Label(out_row, text="输出文件").pack(side="left")
+        self.output_var = tk.StringVar()
+        ttk.Entry(out_row, textvariable=self.output_var).pack(
+            side="left", fill="x", expand=True, padx=6)
+        ttk.Button(out_row, text="另存为", command=self._pick_output).pack(side="left")
+
+        mode_row = ttk.Frame(body)
+        mode_row.pack(fill="x", pady=(8, 0))
+        ttk.Label(mode_row, text="拼接方式").pack(side="left")
+        self.mode_var = tk.StringVar(value="自动（参数一致时无损）")
+        ttk.Combobox(mode_row, textvariable=self.mode_var, state="readonly", width=24,
+                     values=tuple(MODE_MAP)).pack(side="left", padx=6)
+        ttk.Label(mode_row, text="参数不一致时自动改为重编码，不会失败",
+                  foreground="#6B7280").pack(side="left")
+
+        self.progress_var = tk.DoubleVar(value=0.0)
+        ttk.Progressbar(body, maximum=100, variable=self.progress_var).pack(
+            fill="x", pady=(10, 4))
+        self.status_var = tk.StringVar(value="就绪")
+        ttk.Label(body, textvariable=self.status_var).pack(anchor="w")
+
+        self.logw = tk.Text(body, height=7, state="disabled", wrap="none")
+        self.logw.pack(fill="both", expand=True, pady=(6, 0))
+
+        footer = ttk.Frame(body)
+        footer.pack(fill="x", pady=(8, 0))
+        self.start_btn = ttk.Button(footer, text="开始拼接", command=self._start)
+        self.start_btn.pack(side="left")
+        self.cancel_btn = ttk.Button(footer, text="取消", command=self._cancel)
+        self.cancel_btn.pack(side="left", padx=6)
+        self.cancel_btn.state(["disabled"])
+        ttk.Button(footer, text="关闭", command=self._on_close).pack(side="right")
+
+    # ---------------- 文件列表 ----------------
+
+    def _add_files(self) -> None:
+        chosen = filedialog.askopenfilenames(title="选择要拼接的视频",
+                                             filetypes=VIDEO_FILETYPES)
+        if chosen:
+            self._add_paths(list(chosen))
+
+    def _add_folder(self) -> None:
+        folder = filedialog.askdirectory(title="选择视频所在文件夹（含子文件夹）")
+        if not folder:
+            return
+        try:
+            found = iter_videos(Path(folder))
+        except OSError as exc:
+            self._append(f"读取文件夹失败：{exc}")
+            return
+        if not found:
+            self._append("该文件夹里没有可识别的视频")
+            return
+        self._add_paths([str(p) for p in found])
+
+    def _add_paths(self, items: list[str]) -> None:
+        added = 0
+        for item in items:
+            if item not in self.paths:
+                self.paths.append(item)
+                added += 1
+        self._refresh()
+        if added and not self.output_var.get().strip():
+            first = Path(self.paths[0])
+            self.output_var.set(str(first.with_name(f"{first.stem}_拼接.mp4")))
+        if added:
+            self._append(f"已添加 {added} 个视频，共 {len(self.paths)} 个")
+
+    def _refresh(self) -> None:
+        self.listbox.delete(0, "end")
+        for index, path in enumerate(self.paths, 1):
+            self.listbox.insert("end", f"{index}. {Path(path).name}    {Path(path).parent}")
+
+    def _move(self, delta: int) -> None:
+        selection = list(self.listbox.curselection())
+        if len(selection) != 1:
+            self._append("请选中一个视频再调整顺序")
+            return
+        index = selection[0]
+        target = index + delta
+        if not 0 <= target < len(self.paths):
+            return
+        self.paths[index], self.paths[target] = self.paths[target], self.paths[index]
+        self._refresh()
+        self.listbox.selection_set(target)
+        self.listbox.see(target)
+
+    def _remove(self) -> None:
+        selection = sorted(self.listbox.curselection(), reverse=True)
+        for index in selection:
+            del self.paths[index]
+        self._refresh()
+        if selection:
+            self._append(f"已移除 {len(selection)} 个视频")
+
+    def _clear(self) -> None:
+        self.paths.clear()
+        self._refresh()
+        self.output_var.set("")
+
+    def _pick_output(self) -> None:
+        initial = Path(self.output_var.get()).name if self.output_var.get().strip() else "拼接.mp4"
+        chosen = filedialog.asksaveasfilename(
+            title="拼接结果保存为", defaultextension=".mp4",
+            filetypes=[("MP4 视频", "*.mp4")], initialfile=initial)
+        if chosen:
+            self.output_var.set(chosen)
+
+    # ---------------- 执行 ----------------
+
+    def _start(self) -> None:
+        if self.worker and self.worker.is_alive():
+            return
+        if len(self.paths) < 2:
+            self._set_status("至少需要 2 个视频")
+            return
+        output = self.output_var.get().strip()
+        if not output:
+            self._set_status("请先指定输出文件")
+            return
+        out_path = Path(output)
+        if out_path.suffix.lower() not in {".mp4", ".mov", ".mkv"}:
+            out_path = out_path.with_suffix(".mp4")
+            self.output_var.set(str(out_path))
+        if any(out_path == Path(p) for p in self.paths):
+            self._set_status("输出文件不能与输入相同")
+            return
+        if out_path.exists() and not messagebox.askyesno(
+                "覆盖确认", f"{out_path.name} 已存在，是否覆盖？", parent=self):
+            return
+        try:
+            settings = Settings(input_dir=Path("."), output_dir=Path("."),
+                                work_dir=Path("."))
+            settings.resolve_tools()
+        except RuntimeError as exc:
+            self._set_status("缺少 ffmpeg")
+            self._append(str(exc))
+            return
+        self.app.last_ffmpeg = settings.ffmpeg
+        self.control = Control()
+        self._set_running(True)
+        self.progress_var.set(0)
+        self._set_status("拼接中…")
+        files = [Path(p) for p in self.paths]
+        mode = MODE_MAP.get(self.mode_var.get(), "auto")
+        self.worker = threading.Thread(
+            target=self._work,
+            args=(files, out_path, settings.ffmpeg, settings.ffprobe, mode, self.control),
+            daemon=True)
+        self.worker.start()
+        self.after(120, self._drain)
+
+    def _work(self, files: list[Path], output: Path, ffmpeg: str, ffprobe: str,
+              mode: str, control: Control) -> None:
+        logger = applog.get()
+        handler = QueueHandler(self.events)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+        try:
+            concat_videos(files, output, ffmpeg, ffprobe, mode=mode, control=control,
+                          on_progress=lambda value: self.events.put(("progress", value)))
+            self.events.put(("done", str(output)))
+        except OperationCanceled:
+            self.events.put(("canceled", ""))
+        except Exception as exc:  # 界面上给出可读原因
+            self.events.put(("failed", str(exc)))
+        finally:
+            logger.removeHandler(handler)
+
+    def _drain(self) -> None:
+        try:
+            while True:
+                kind, payload = self.events.get_nowait()
+                if kind == "log":
+                    self._append(payload)
+                elif kind == "progress":
+                    self.progress_var.set(float(payload) * 100)
+                    self._set_status(f"拼接中… {int(float(payload) * 100)}%")
+                elif kind == "done":
+                    self.progress_var.set(100)
+                    self._set_status("完成")
+                    self._append(f"拼接完成：{payload}")
+                    self._set_running(False)
+                elif kind == "canceled":
+                    self._set_status("已取消")
+                    self._append("已取消，未保留未完成的文件")
+                    self._set_running(False)
+                elif kind == "failed":
+                    self._set_status("失败")
+                    self._append(f"拼接失败：{payload}")
+                    self._set_running(False)
+        except queue.Empty:
+            pass
+        if self.worker and self.worker.is_alive():
+            self.after(120, self._drain)
+
+    def _cancel(self) -> None:
+        if self.control is not None:
+            self.control.cancel()
+        self.cancel_btn.state(["disabled"])
+        self._set_status("正在取消…")
+
+    def _set_running(self, running: bool) -> None:
+        self.start_btn.state(["disabled"] if running else ["!disabled"])
+        self.cancel_btn.state(["!disabled"] if running else ["disabled"])
+
+    def _set_status(self, text: str) -> None:
+        self.status_var.set(text)
+
+    def _append(self, text: str) -> None:
+        self.logw.configure(state="normal")
+        self.logw.insert("end", text + "\n")
+        self.logw.see("end")
+        self.logw.configure(state="disabled")
+
+    def _on_close(self) -> None:
+        if self.worker and self.worker.is_alive():
+            if not messagebox.askyesno("正在拼接", "任务还在进行，取消并关闭窗口？",
+                                       parent=self):
+                return
+            if self.control is not None:
+                self.control.cancel()
+        self.destroy()
 
 
 def main() -> None:
