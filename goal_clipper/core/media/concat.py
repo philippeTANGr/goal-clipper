@@ -12,13 +12,14 @@ import queue
 import subprocess
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from ...errors import OperationCanceled
 from ...log import get
-from .proc import Cancellable, run_cancellable
+from .proc import Cancellable
 
 _CREATE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _TARGET_SR = 48000
@@ -111,7 +112,7 @@ def concat_videos(paths: list[Path], output: Path, ffmpeg: str, ffprobe: str,
 
     if mode == "copy" or (mode == "auto" and can_stream_copy(infos)):
         try:
-            _concat_copy(files, output, ffmpeg, control)
+            _concat_copy(files, output, ffmpeg, control, total, on_progress)
             if on_progress:
                 on_progress(1.0)
             return output
@@ -126,20 +127,26 @@ def concat_videos(paths: list[Path], output: Path, ffmpeg: str, ffprobe: str,
 
 
 def _concat_copy(files: list[Path], output: Path, ffmpeg: str,
-                 control: Cancellable | None) -> None:
+                 control: Cancellable | None, total: float = 0.0,
+                 on_progress: Callable[[float], None] | None = None) -> None:
     """参数一致时直接复制流，几秒到十几秒即可完成。"""
     with tempfile.TemporaryDirectory(prefix="gc_concat_") as tmp:
         listing = Path(tmp) / "list.txt"
         listing.write_text("\n".join(_list_line(p) for p in files) + "\n",
                            encoding="utf-8")
         cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+               "-progress", "pipe:1", "-nostats",
                "-f", "concat", "-safe", "0", "-i", str(listing),
                "-c", "copy", "-movflags", "+faststart", str(output)]
         get().info("参数一致，直接复制流拼接")
-        code, err = run_cancellable(cmd, control)
-    if code != 0 or not output.exists() or output.stat().st_size == 0:
+        started = time.time()
+        code, err = _run_progress(cmd, total, control, on_progress)
+    size = output.stat().st_size if output.exists() else 0
+    if code != 0 or size == 0:
         output.unlink(missing_ok=True)
         raise RuntimeError(err.strip()[:300] or f"ffmpeg 退出码 {code}")
+    get().info("拼接完成：%s，%.1f MB，用时 %.0f 秒", output.name,
+               size / 1048576, time.time() - started)
 
 
 def _list_line(path: Path) -> str:
@@ -200,6 +207,8 @@ def _concat_encode(files: list[Path], infos: list[MediaInfo], output: Path, ffmp
     if code != 0 or not output.exists() or output.stat().st_size == 0:
         output.unlink(missing_ok=True)
         raise RuntimeError(err.strip()[:300] or f"ffmpeg 退出码 {code}")
+    get().info("拼接完成：%s，%.1f MB", output.name,
+               output.stat().st_size / 1048576)
 
 
 def _run_progress(cmd: list[str], total: float, control: Cancellable | None,

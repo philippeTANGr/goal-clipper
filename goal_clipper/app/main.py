@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import atexit
 import csv
 import json
 import logging
@@ -15,11 +16,15 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
+import traceback
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import ttk
 
 from goal_clipper import log as applog
+from goal_clipper.app.pickers import (ask_confirm, ask_directory, ask_files,
+                                      ask_open_file, ask_save_file)
 from goal_clipper.cli import csv_rows, fmt_time
 from goal_clipper.config import Rule, RuleSet, Settings, Task
 from goal_clipper.core.media.concat import concat_videos
@@ -449,9 +454,8 @@ class App(tk.Tk):
         return tasks
 
     def _save_config(self) -> None:
-        path = filedialog.asksaveasfilename(
-            title="保存任务配置", defaultextension=".json",
-            filetypes=[("任务配置", "*.json")], initialfile="tasks.json")
+        path = ask_save_file(self, "保存任务配置", default_name="tasks.json",
+                             suffixes={".json"})
         if not path:
             return
         try:
@@ -462,8 +466,7 @@ class App(tk.Tk):
         self._append(f"配置已保存 {path}")
 
     def _load_config(self) -> None:
-        path = filedialog.askopenfilename(title="载入任务配置",
-                                          filetypes=[("任务配置", "*.json")])
+        path = ask_open_file(self, "载入任务配置", suffixes={".json"})
         if not path:
             return
         try:
@@ -547,6 +550,15 @@ class App(tk.Tk):
         except OSError:
             pass
 
+    def _report_error(self, exc_type, exc, tb) -> None:
+        """界面回调里的未捕获异常：写日志并提示，不让程序静默退出。"""
+        applog.get().error("界面异常：\n%s",
+                           "".join(traceback.format_exception(exc_type, exc, tb)))
+        try:
+            self._append(f"界面异常：{exc}（详情见 %APPDATA%\\goal-clipper\\app.log）")
+        except tk.TclError:
+            pass
+
     def _on_close(self) -> None:
         self._save_state()
         if self.player is not None and self.player.poll() is None:
@@ -558,9 +570,8 @@ class App(tk.Tk):
         if not self.last_results:
             self._append("还没有结果可导出，先跑一次")
             return
-        path = filedialog.asksaveasfilename(
-            title="导出命中清单", defaultextension=".csv",
-            filetypes=[("CSV", "*.csv")], initialfile="hits.csv")
+        path = ask_save_file(self, "导出命中清单", default_name="hits.csv",
+                             suffixes={".csv"})
         if not path:
             return
         try:
@@ -574,7 +585,7 @@ class App(tk.Tk):
     # ---------------- 辅助 ----------------
 
     def _pick(self, var: tk.StringVar) -> None:
-        chosen = filedialog.askdirectory()
+        chosen = ask_directory(self, initial=var.get().strip())
         if chosen:
             var.set(chosen)
 
@@ -589,8 +600,6 @@ class App(tk.Tk):
             self.canvas.yview_scroll(int(-event.delta / 120), "units")
 
 
-VIDEO_FILETYPES = [("视频", "*.mp4 *.mov *.mkv *.avi *.m4v *.ts *.mpg *.mpeg *.wmv"),
-                   ("全部文件", "*.*")]
 MODE_MAP = {"自动（参数一致时无损）": "auto", "无损复制": "copy", "重编码": "encode"}
 
 
@@ -670,13 +679,13 @@ class ConcatPanel(ttk.Frame):
     # ---------------- 文件列表 ----------------
 
     def _add_files(self) -> None:
-        chosen = filedialog.askopenfilenames(title="选择要拼接的视频",
-                                             filetypes=VIDEO_FILETYPES)
+        initial = str(Path(self.paths[-1]).parent) if self.paths else ""
+        chosen = ask_files(self, "选择要拼接的视频", initial=initial)
         if chosen:
-            self._add_paths(list(chosen))
+            self._add_paths(chosen)
 
     def _add_folder(self) -> None:
-        folder = filedialog.askdirectory(title="选择视频所在文件夹（含子文件夹）")
+        folder = ask_directory(self, "选择视频所在文件夹（含子文件夹）")
         if not folder:
             return
         try:
@@ -735,10 +744,11 @@ class ConcatPanel(ttk.Frame):
         self.output_var.set("")
 
     def _pick_output(self) -> None:
-        initial = Path(self.output_var.get()).name if self.output_var.get().strip() else "拼接.mp4"
-        chosen = filedialog.asksaveasfilename(
-            title="拼接结果保存为", defaultextension=".mp4",
-            filetypes=[("MP4 视频", "*.mp4")], initialfile=initial)
+        current = self.output_var.get().strip()
+        chosen = ask_save_file(
+            self, "拼接结果保存为", initial=current,
+            default_name=Path(current).name if current else "拼接.mp4",
+            suffixes={".mp4"})
         if chosen:
             self.output_var.set(chosen)
 
@@ -764,8 +774,8 @@ class ConcatPanel(ttk.Frame):
         if any(out_path == Path(p) for p in self.paths):
             self._set_status("输出文件不能与输入相同")
             return
-        if out_path.exists() and not messagebox.askyesno(
-                "覆盖确认", f"{out_path.name} 已存在，是否覆盖？", parent=self):
+        if out_path.exists() and not ask_confirm(
+                self, "覆盖确认", f"{out_path.name} 已存在，是否覆盖？"):
             return
         try:
             settings = Settings(input_dir=Path("."), output_dir=Path("."),
@@ -779,6 +789,8 @@ class ConcatPanel(ttk.Frame):
         self.control = Control()
         self._set_running(True)
         self.progress_var.set(0)
+        self._pct = 0.0
+        self._started_at = time.time()
         self._set_status("拼接中…")
         files = [Path(p) for p in self.paths]
         mode = MODE_MAP.get(self.mode_var.get(), "auto")
@@ -788,6 +800,7 @@ class ConcatPanel(ttk.Frame):
             daemon=True)
         self.worker.start()
         self.after(120, self._drain)
+        self.after(1000, self._tick)
 
     def _work(self, files: list[Path], output: Path, ffmpeg: str, ffprobe: str,
               mode: str, control: Control) -> None:
@@ -813,25 +826,37 @@ class ConcatPanel(ttk.Frame):
                 if kind == "log":
                     self._append(payload)
                 elif kind == "progress":
-                    self.progress_var.set(float(payload) * 100)
-                    self._set_status(f"拼接中… {int(float(payload) * 100)}%")
+                    self._pct = float(payload) * 100
+                    self.progress_var.set(self._pct)
                 elif kind == "done":
                     self.progress_var.set(100)
                     self._set_status("完成")
+                    applog.get().info("拼接完成：%s", payload)
                     self._append(f"拼接完成：{payload}")
                     self._set_running(False)
                 elif kind == "canceled":
                     self._set_status("已取消")
+                    applog.get().info("拼接已取消")
                     self._append("已取消，未保留未完成的文件")
                     self._set_running(False)
                 elif kind == "failed":
                     self._set_status("失败")
+                    applog.get().error("拼接失败：%s", payload)
                     self._append(f"拼接失败：{payload}")
                     self._set_running(False)
         except queue.Empty:
             pass
         if self.worker and self.worker.is_alive():
             self.after(120, self._drain)
+
+    def _tick(self) -> None:
+        """拼接期间每秒刷新一次已用时间，避免长时间复制时界面看起来像卡死。"""
+        if not (self.worker and self.worker.is_alive()):
+            return
+        elapsed = int(time.time() - getattr(self, "_started_at", time.time()))
+        self._set_status(f"拼接中… {int(getattr(self, '_pct', 0))}%  "
+                         f"已用 {elapsed // 60} 分 {elapsed % 60} 秒")
+        self.after(1000, self._tick)
 
     def _cancel(self) -> None:
         if self.control is not None:
@@ -858,9 +883,37 @@ class ConcatPanel(ttk.Frame):
             self.control.cancel()
 
 
+def _install_diagnostics(app: "App") -> None:
+    """记录窗口被销毁的调用栈与进程退出，便于排查“点一下就退出”。"""
+    logger = applog.get()
+    original = app.destroy
+
+    def traced_destroy() -> None:
+        logger.error("窗口被销毁，调用栈：\n%s",
+                     "".join(traceback.format_stack()[-8:]))
+        original()
+
+    app.destroy = traced_destroy
+    atexit.register(lambda: logger.info("进程退出"))
+
+
+def _heartbeat(logger: logging.Logger) -> None:
+    """每 60 秒写一行；进程被强杀时日志会停在这里，便于判断退出时刻。"""
+    while True:
+        time.sleep(60)
+        logger.info("运行中（心跳）")
+
+
 def main() -> None:
     applog.setup()
-    App().mainloop()
+    logger = applog.get()
+    logger.info("启动：进球视频剪辑 pid=%s", os.getpid())
+    threading.Thread(target=_heartbeat, args=(logger,), daemon=True).start()
+    app = App()
+    app.report_callback_exception = app._report_error
+    _install_diagnostics(app)
+    app.mainloop()
+    applog.get().info("mainloop 已返回")
 
 
 if __name__ == "__main__":

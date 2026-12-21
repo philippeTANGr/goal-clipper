@@ -1,13 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files
 from PyInstaller.utils.hooks import collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_submodules
 
 datas = [('assets/app.ico', 'assets')]
 binaries = []
+hiddenimports = ['onnxruntime', 'cv2']
 datas += collect_data_files('faster_whisper')
 datas += collect_data_files('rapidocr_onnxruntime')
+datas += collect_data_files('pypinyin')
 datas += collect_data_files('ctranslate2')
 binaries += collect_dynamic_libs('ctranslate2')
+hiddenimports += collect_submodules('pypinyin')
 
 
 a = Analysis(
@@ -15,7 +19,7 @@ a = Analysis(
     pathex=[],
     binaries=binaries,
     datas=datas,
-    hiddenimports=['onnxruntime', 'cv2'],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
